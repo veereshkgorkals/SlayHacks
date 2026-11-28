@@ -8,6 +8,8 @@ import {
 import { GitHubIngestError, ingestGitHubRepo } from "@/lib/github-ingestor";
 import { rateLimit } from "@/lib/rate-limit";
 
+export const maxDuration = 60;
+
 const auditRequestSchema = z.object({
   repoUrl: z.string().trim().min(1, "repoUrl is required."),
 });
