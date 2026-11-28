@@ -11,8 +11,8 @@ import {
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
+  Check,
   FileCode2,
-  Film,
   Gauge,
   Pause,
   Play,
@@ -20,8 +20,768 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import type { AuditReport, WalkthroughScene } from "@/types/audit";
+import type {
+  AuditReport,
+  Severity,
+  VulnerabilityItem,
+  WalkthroughScene,
+} from "@/types/audit";
 import { cn } from "@/lib/utils";
+
+type SceneKind = "overview" | "architecture" | "dataflow" | "risk" | "hardening";
+
+interface NarrationToken {
+  text: string;
+  start: number;
+  end: number;
+  isWord: boolean;
+}
+
+const EDITORIAL_EASE = [0.22, 1, 0.36, 1] as const;
+
+const SEVERITY_PRIORITY: Record<Severity, number> = {
+  CRITICAL: 0,
+  HIGH: 1,
+  MEDIUM: 2,
+  LOW: 3,
+};
+
+function resolveSceneKind(scene: WalkthroughScene): SceneKind {
+  const badge = scene.badge.toUpperCase().trim();
+  if (badge === "WHAT IT DOES") return "overview";
+  if (badge === "ARCHITECTURE") return "architecture";
+  if (badge === "DATA FLOW") return "dataflow";
+  if (badge === "KEY RISK") return "risk";
+  if (badge === "HARDENING") return "hardening";
+
+  switch (scene.sceneNumber) {
+    case 1:
+      return "overview";
+    case 2:
+      return "architecture";
+    case 3:
+      return "dataflow";
+    case 4:
+      return "risk";
+    case 5:
+      return "hardening";
+    default:
+      return "overview";
+  }
+}
+
+function tokenizeNarration(text: string): NarrationToken[] {
+  const tokens: NarrationToken[] = [];
+  const regex = /\S+|\s+/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    const tokenText = match[0];
+    tokens.push({
+      text: tokenText,
+      start: match.index,
+      end: match.index + tokenText.length,
+      isWord: /\S/.test(tokenText),
+    });
+  }
+  return tokens;
+}
+
+function pickTopVulnerability(
+  vulnerabilities: VulnerabilityItem[]
+): VulnerabilityItem | undefined {
+  if (vulnerabilities.length === 0) return undefined;
+  return [...vulnerabilities].sort(
+    (a, b) => SEVERITY_PRIORITY[a.severity] - SEVERITY_PRIORITY[b.severity]
+  )[0];
+}
+
+function getFileContextNote(report: AuditReport, filePath: string): string {
+  const matchedNode = report.nodes.find((node) => node.filePath === filePath);
+  if (matchedNode) {
+    return `${matchedNode.layer} · ${matchedNode.summary}`;
+  }
+  const matchedVuln = report.vulnerabilities.find(
+    (vuln) => vuln.filePath === filePath
+  );
+  if (matchedVuln) {
+    return `${matchedVuln.severity} (${matchedVuln.lineRange}) · ${matchedVuln.title}`;
+  }
+  return "Referenced source path in walkthrough specification";
+}
+
+interface SceneStageProps {
+  scene: WalkthroughScene;
+  report: AuditReport;
+  sceneProgress: number;
+  isPlaying: boolean;
+  speed: PlaybackSpeed;
+  selectedFile: string | null;
+  onSelectFile: (filePath: string) => void;
+}
+
+function SceneOverviewStage({
+  scene,
+  report,
+  selectedFile,
+  onSelectFile,
+}: SceneStageProps) {
+  const capabilities = scene.visualPoints.slice(0, 3);
+
+  return (
+    <div className="grid grid-cols-1 divide-y divide-[#27272A] overflow-hidden rounded-lg border border-[#27272A] bg-[#121215] md:grid-cols-12 md:divide-x md:divide-y-0">
+      {/* Left Column: Specification Header, Headline & File Tabs */}
+      <div className="flex flex-col justify-between gap-4 p-5 md:col-span-6">
+        <div className="flex flex-col gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-[#A1A1AA]">
+              SYSTEM SPECIFICATION
+            </span>
+            <span className="font-mono text-[11px] tabular-nums text-[#71717A]">
+              {report.stats.totalFiles} FILES · {report.nodes.length} NODES
+            </span>
+          </div>
+
+          <h2 className="text-lg font-semibold tracking-[-0.02em] text-[#FAFAFA] sm:text-xl">
+            {scene.visualHeadline}
+          </h2>
+        </div>
+
+        {/* Inspected File Chips as 1px Monospace Tabs */}
+        {scene.highlightedFiles.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
+              INSPECTED FILES
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {scene.highlightedFiles.map((filePath) => {
+                const isSelected = selectedFile === filePath;
+                return (
+                  <button
+                    key={filePath}
+                    type="button"
+                    onClick={() => onSelectFile(filePath)}
+                    aria-pressed={isSelected}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors duration-[180ms]",
+                      isSelected
+                        ? "border-[#FAFAFA]/50 bg-[#18181B] text-[#FAFAFA]"
+                        : "border-[#27272A] bg-[#09090B] text-[#A1A1AA] hover:border-[#3F3F46] hover:text-[#FAFAFA]"
+                    )}
+                  >
+                    <FileCode2 className="h-3 w-3 shrink-0 text-[#71717A]" />
+                    <span className="max-w-[230px] truncate sm:max-w-none">
+                      {filePath}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {selectedFile && scene.highlightedFiles.includes(selectedFile) ? (
+              <div className="truncate rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1 font-mono text-[11px] text-[#A1A1AA]">
+                {getFileContextNote(report, selectedFile)}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Right Column: Hairline-Divided Numbered Capability Rows */}
+      <div className="flex flex-col divide-y divide-[#27272A] md:col-span-6">
+        {capabilities.map((point, idx) => (
+          <motion.div
+            key={point}
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{
+              duration: 0.18,
+              delay: 0.05 * idx,
+              ease: EDITORIAL_EASE,
+            }}
+            className="flex flex-1 items-start gap-3.5 px-5 py-4"
+          >
+            <span className="mt-0.5 shrink-0 font-mono text-xs font-medium tabular-nums text-[#71717A]">
+              {String(idx + 1).padStart(2, "0")}
+            </span>
+            <p className="text-xs leading-relaxed text-[#FAFAFA] sm:text-[13px]">
+              {point}
+            </p>
+          </motion.div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SceneArchitectureStage({
+  scene,
+  report,
+  isPlaying,
+  speed,
+}: SceneStageProps) {
+  const entryNode = report.nodes[0];
+  const exitNode =
+    report.nodes.length > 1 ? report.nodes[report.nodes.length - 1] : undefined;
+
+  const sourceLabel = scene.flowFrom ?? entryNode?.label ?? "Frontend Ingress";
+  const targetLabel =
+    scene.flowTo ?? exitNode?.label ?? "Backend & Data Layer";
+
+  const sourceSub =
+    entryNode?.filePath ?? scene.highlightedFiles[0] ?? "Entrypoint";
+  const targetSub =
+    exitNode?.filePath ??
+    scene.highlightedFiles[scene.highlightedFiles.length - 1] ??
+    "Persistence";
+
+  const protocolLabel = report.edges[0]?.protocol ?? "HTTPS / RPC";
+
+  return (
+    <div className="flex flex-col gap-3.5">
+      <h2 className="text-lg font-semibold tracking-[-0.02em] text-[#FAFAFA] sm:text-xl">
+        {scene.visualHeadline}
+      </h2>
+
+      {/* Deterministic Horizontal System Schematic */}
+      <div className="grid grid-cols-1 items-center gap-3 rounded-lg border border-[#27272A] bg-[#121215] p-4 md:grid-cols-[minmax(0,1fr)_170px_minmax(0,1fr)]">
+        {/* Source Node */}
+        <motion.div
+          initial={{ opacity: 0, x: -6 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.18, ease: EDITORIAL_EASE }}
+          className="flex flex-col gap-1 rounded-md border border-[#27272A] bg-[#09090B] px-3.5 py-3"
+        >
+          <span className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
+            {entryNode?.layer ?? "ENTRY LAYER"}
+          </span>
+          <span className="truncate text-sm font-medium text-[#FAFAFA]">
+            {sourceLabel}
+          </span>
+          <span className="truncate font-mono text-[11px] text-[#A1A1AA]">
+            {sourceSub}
+          </span>
+        </motion.div>
+
+        {/* Crisp 1px SVG Connector + Traveling #FAFAFA Dot */}
+        <div className="flex flex-col items-center justify-center">
+          <div className="hidden w-full flex-col items-center md:flex">
+            <span className="mb-1 font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
+              {protocolLabel}
+            </span>
+            <svg
+              viewBox="0 0 170 24"
+              className="h-6 w-full overflow-visible"
+              aria-hidden="true"
+            >
+              <line
+                x1="4"
+                y1="12"
+                x2="158"
+                y2="12"
+                stroke="#27272A"
+                strokeWidth="1"
+              />
+              <line
+                x1="4"
+                y1="12"
+                x2="158"
+                y2="12"
+                stroke="#52525B"
+                strokeWidth="1"
+                strokeDasharray="4 4"
+              />
+              <polygon points="157,8 166,12 157,16" fill="#A1A1AA" />
+              <motion.circle
+                cy="12"
+                r="2.75"
+                fill="#FAFAFA"
+                animate={
+                  isPlaying
+                    ? { cx: [8, 154], opacity: [0.35, 1, 1, 0.35] }
+                    : { cx: 82, opacity: 0.85 }
+                }
+                transition={{
+                  repeat: Infinity,
+                  duration: 1.8 / speed,
+                  ease: "linear",
+                }}
+              />
+            </svg>
+          </div>
+
+          <div className="flex items-center gap-2 font-mono text-[11px] text-[#A1A1AA] md:hidden">
+            <span>{protocolLabel}</span>
+            <ArrowRight className="h-3.5 w-3.5 text-[#FAFAFA]" />
+          </div>
+        </div>
+
+        {/* Target Node */}
+        <motion.div
+          initial={{ opacity: 0, x: 6 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.18, delay: 0.05, ease: EDITORIAL_EASE }}
+          className="flex flex-col gap-1 rounded-md border border-[#27272A] bg-[#09090B] px-3.5 py-3"
+        >
+          <span className="font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
+            {exitNode?.layer ?? "TARGET LAYER"}
+          </span>
+          <span className="truncate text-sm font-medium text-[#FAFAFA]">
+            {targetLabel}
+          </span>
+          <span className="truncate font-mono text-[11px] text-[#A1A1AA]">
+            {targetSub}
+          </span>
+        </motion.div>
+      </div>
+
+      {/* 3-Column Hairline Architectural Summary Grid */}
+      <div className="grid grid-cols-1 divide-y divide-[#27272A] overflow-hidden rounded-md border border-[#27272A] bg-[#121215] md:grid-cols-3 md:divide-x md:divide-y-0">
+        {scene.visualPoints.slice(0, 3).map((point, idx) => {
+          const pairedFile = scene.highlightedFiles[idx];
+          return (
+            <motion.div
+              key={point}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{
+                duration: 0.18,
+                delay: 0.05 * idx,
+                ease: EDITORIAL_EASE,
+              }}
+              className="flex flex-col justify-between gap-2.5 p-3.5"
+            >
+              <div className="flex items-start gap-2.5">
+                <span className="mt-0.5 shrink-0 font-mono text-[11px] tabular-nums text-[#71717A]">
+                  {String(idx + 1).padStart(2, "0")}
+                </span>
+                <p className="text-xs leading-relaxed text-[#FAFAFA]">
+                  {point}
+                </p>
+              </div>
+              {pairedFile ? (
+                <div className="inline-flex items-center gap-1.5 truncate font-mono text-[11px] text-[#A1A1AA]">
+                  <FileCode2 className="h-3 w-3 shrink-0 text-[#71717A]" />
+                  <span className="truncate">{pairedFile}</span>
+                </div>
+              ) : null}
+            </motion.div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function SceneDataFlowStage({ scene, sceneProgress }: SceneStageProps) {
+  const stages = scene.visualPoints.slice(0, 3);
+  const thresholds = [0, 33, 66];
+
+  return (
+    <div className="flex flex-col gap-3.5">
+      <h2 className="text-lg font-semibold tracking-[-0.02em] text-[#FAFAFA] sm:text-xl">
+        {scene.visualHeadline}
+      </h2>
+
+      {/* Horizontal 3-Stage Sequential Execution Trace */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        {stages.map((stageText, idx) => {
+          const threshold = thresholds[idx] ?? idx * 33;
+          const nextThreshold = thresholds[idx + 1] ?? 99;
+          const isLit = sceneProgress >= threshold;
+          const isActive =
+            sceneProgress >= threshold && sceneProgress < nextThreshold;
+          const isCompleted = sceneProgress >= nextThreshold;
+          const pairedFile = scene.highlightedFiles[idx];
+
+          return (
+            <motion.div
+              key={stageText}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{
+                duration: 0.18,
+                delay: 0.05 * idx,
+                ease: EDITORIAL_EASE,
+              }}
+              className="flex flex-col gap-2"
+            >
+              <div
+                className={cn(
+                  "flex flex-1 flex-col justify-between gap-3 rounded-md border border-[#27272A] bg-[#121215] p-4 transition-colors duration-[180ms]",
+                  isLit ? "border-t-2 border-t-[#FAFAFA]" : "border-t-2 border-t-[#27272A]"
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={cn(
+                      "font-mono text-[11px] font-medium tabular-nums",
+                      isLit ? "text-[#FAFAFA]" : "text-[#71717A]"
+                    )}
+                  >
+                    STEP {String(idx + 1).padStart(2, "0")}
+                  </span>
+                  <span
+                    className={cn(
+                      "font-mono text-[10px] uppercase tracking-wider",
+                      isActive
+                        ? "text-[#FAFAFA]"
+                        : isCompleted
+                        ? "text-[#10B981]"
+                        : "text-[#71717A]"
+                    )}
+                  >
+                    {isActive ? "ACTIVE" : isCompleted ? "TRACED" : "QUEUED"}
+                  </span>
+                </div>
+
+                <p
+                  className={cn(
+                    "text-xs leading-relaxed sm:text-[13px]",
+                    isLit ? "text-[#FAFAFA]" : "text-[#A1A1AA]"
+                  )}
+                >
+                  {stageText}
+                </p>
+              </div>
+
+              {pairedFile ? (
+                <div
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-[11px] transition-colors duration-[180ms]",
+                    isLit ? "text-[#FAFAFA]" : "text-[#71717A]"
+                  )}
+                >
+                  <FileCode2 className="h-3 w-3 shrink-0 text-[#71717A]" />
+                  <span className="truncate">{pairedFile}</span>
+                </div>
+              ) : null}
+            </motion.div>
+          );
+        })}
+      </div>
+
+      {scene.highlightedFiles.length > stages.length ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {scene.highlightedFiles.slice(stages.length).map((filePath) => (
+            <span
+              key={filePath}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#121215] px-2.5 py-1 font-mono text-[11px] text-[#A1A1AA]"
+            >
+              <FileCode2 className="h-3 w-3 shrink-0 text-[#71717A]" />
+              <span className="max-w-[240px] truncate sm:max-w-none">
+                {filePath}
+              </span>
+            </span>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function SceneRiskStage({ scene, report }: SceneStageProps) {
+  const topVuln = pickTopVulnerability(report.vulnerabilities);
+  const advisoryFiles =
+    scene.highlightedFiles.length > 0
+      ? scene.highlightedFiles
+      : topVuln
+      ? [topVuln.filePath]
+      : [];
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-[#EF4444]/40 border-l-4 border-l-[#EF4444] bg-[#121215]">
+      {/* Top Advisory Metadata Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#27272A] bg-[#0C0C0E] px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#EF4444]">
+            ADVISORY // HIGH-PRIORITY EXPOSURE
+          </span>
+          {topVuln ? (
+            <span className="rounded border border-[#27272A] bg-[#121215] px-2 py-0.5 font-mono text-[10px] text-[#A1A1AA]">
+              {topVuln.severity} · {topVuln.category}
+            </span>
+          ) : null}
+        </div>
+
+        {advisoryFiles.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {advisoryFiles.slice(0, 2).map((filePath) => {
+              const lineHint =
+                topVuln && topVuln.filePath === filePath
+                  ? ` (${topVuln.lineRange})`
+                  : "";
+              return (
+                <span
+                  key={filePath}
+                  className="inline-flex items-center gap-1.5 rounded border border-[#27272A] bg-[#09090B] px-2 py-0.5 font-mono text-[11px] text-[#FAFAFA]"
+                >
+                  <FileCode2 className="h-3 w-3 shrink-0 text-[#EF4444]" />
+                  <span className="max-w-[210px] truncate sm:max-w-none">
+                    {filePath}
+                    {lineHint}
+                  </span>
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Advisory Body */}
+      <div className="flex flex-col gap-3.5 p-4 sm:p-5">
+        <h2 className="text-lg font-semibold tracking-[-0.02em] text-[#FAFAFA] sm:text-xl">
+          {scene.visualHeadline}
+        </h2>
+
+        {/* Structured Attack-Surface Breakdown Rows */}
+        <div className="divide-y divide-[#27272A] rounded-md border border-[#27272A] bg-[#09090B]">
+          {scene.visualPoints.slice(0, 3).map((point, idx) => (
+            <motion.div
+              key={point}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{
+                duration: 0.18,
+                delay: 0.05 * idx,
+                ease: EDITORIAL_EASE,
+              }}
+              className="flex items-start gap-3 px-3.5 py-2.5"
+            >
+              <span className="mt-0.5 shrink-0 font-mono text-[11px] font-medium tabular-nums text-[#F59E0B]">
+                EXP-{String(idx + 1).padStart(2, "0")}
+              </span>
+              <p className="text-xs leading-relaxed text-[#FAFAFA] sm:text-[13px]">
+                {point}
+              </p>
+            </motion.div>
+          ))}
+        </div>
+
+        {/* Optional Remaining Files + Flow Metadata */}
+        {advisoryFiles.length > 2 || (scene.flowFrom && scene.flowTo) ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {advisoryFiles.slice(2).map((filePath) => (
+                <span
+                  key={filePath}
+                  className="inline-flex items-center gap-1.5 rounded border border-[#27272A] bg-[#09090B] px-2 py-0.5 font-mono text-[11px] text-[#A1A1AA]"
+                >
+                  <FileCode2 className="h-3 w-3 shrink-0 text-[#71717A]" />
+                  <span>{filePath}</span>
+                </span>
+              ))}
+            </div>
+            {scene.flowFrom && scene.flowTo ? (
+              <span className="font-mono text-[11px] text-[#A1A1AA]">
+                PATH: {scene.flowFrom} → {scene.flowTo}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function SceneHardeningStage({ scene, report, sceneProgress }: SceneStageProps) {
+  const baselineScore = Math.max(0, Math.min(100, report.securityScore));
+  const targetScore = Math.max(95, Math.min(99, baselineScore + 60));
+  const recoveryRatio = Math.min(1, Math.max(0, sceneProgress / 80));
+  const displayedScore = Math.round(
+    baselineScore + (targetScore - baselineScore) * recoveryRatio
+  );
+
+  return (
+    <div className="flex flex-col gap-3.5">
+      <h2 className="text-lg font-semibold tracking-[-0.02em] text-[#FAFAFA] sm:text-xl">
+        {scene.visualHeadline}
+      </h2>
+
+      {/* 2-Panel Engineering Verification Table */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+        {/* Left Panel: Posture Delta Card */}
+        <motion.div
+          initial={{ opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.18, ease: EDITORIAL_EASE }}
+          className="flex flex-col justify-between gap-4 rounded-md border border-[#27272A] bg-[#121215] p-4 md:col-span-5"
+        >
+          <div className="flex flex-col gap-3">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-[#A1A1AA]">
+              POSTURE DELTA
+            </span>
+
+            <div className="flex items-baseline justify-between gap-2 font-mono tabular-nums">
+              <div className="flex flex-col">
+                <span className="text-[10px] uppercase tracking-wider text-[#71717A]">
+                  Baseline
+                </span>
+                <span className="text-lg font-medium text-[#A1A1AA]">
+                  {baselineScore} / 100
+                </span>
+              </div>
+
+              <ArrowRight className="h-4 w-4 shrink-0 text-[#71717A]" />
+
+              <div className="flex flex-col text-right">
+                <span className="text-[10px] uppercase tracking-wider text-[#10B981]">
+                  Hardened Target
+                </span>
+                <span className="text-lg font-semibold text-[#10B981]">
+                  95+ / 100
+                </span>
+              </div>
+            </div>
+
+            {/* Clean 4px Emerald Progress Bar */}
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between font-mono text-[11px] tabular-nums">
+                <span className="text-[#A1A1AA]">Projected Verification</span>
+                <span className="font-semibold text-[#FAFAFA]">
+                  {displayedScore} / 100
+                </span>
+              </div>
+              <div className="h-1 w-full overflow-hidden rounded-sm bg-[#27272A]">
+                <div
+                  className="h-full bg-[#10B981] transition-[width] duration-150 ease-out"
+                  style={{ width: `${displayedScore}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {scene.highlightedFiles.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-[#27272A] pt-3">
+              {scene.highlightedFiles.map((filePath) => (
+                <span
+                  key={filePath}
+                  className="inline-flex items-center gap-1.5 rounded border border-[#27272A] bg-[#09090B] px-2 py-0.5 font-mono text-[10px] text-[#A1A1AA]"
+                >
+                  <FileCode2 className="h-3 w-3 shrink-0 text-[#10B981]" />
+                  <span className="max-w-[180px] truncate">{filePath}</span>
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </motion.div>
+
+        {/* Right Panel: Hairline-Divided Remediation Checklist */}
+        <div className="flex flex-col divide-y divide-[#27272A] overflow-hidden rounded-md border border-[#27272A] bg-[#121215] md:col-span-7">
+          {scene.visualPoints.slice(0, 3).map((point, idx) => {
+            const isChecked = sceneProgress >= idx * 24;
+            return (
+              <motion.div
+                key={point}
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  duration: 0.18,
+                  delay: 0.05 * idx,
+                  ease: EDITORIAL_EASE,
+                }}
+                className="flex flex-1 items-start gap-3 px-4 py-3.5"
+              >
+                <span
+                  className={cn(
+                    "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors duration-[180ms]",
+                    isChecked
+                      ? "border-[#10B981] bg-[#10B981]/10 text-[#10B981]"
+                      : "border-[#27272A] bg-[#09090B] text-transparent"
+                  )}
+                >
+                  <Check className="h-3 w-3 stroke-[1.75]" />
+                </span>
+                <p
+                  className={cn(
+                    "text-xs leading-relaxed transition-colors duration-[180ms] sm:text-[13px]",
+                    isChecked ? "text-[#FAFAFA]" : "text-[#A1A1AA]"
+                  )}
+                >
+                  {point}
+                </p>
+              </motion.div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function KineticSubtitleBar({
+  sceneNumber,
+  narration,
+  activeCharIndex,
+  isPlaying,
+  isFinished,
+}: {
+  sceneNumber: number;
+  narration: string;
+  activeCharIndex: number;
+  isPlaying: boolean;
+  isFinished: boolean;
+}) {
+  const tokens = useMemo(() => tokenizeNarration(narration), [narration]);
+
+  let currentWordIndex = -1;
+  if (!isFinished && (isPlaying || activeCharIndex > 0)) {
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i];
+      if (!token.isWord) continue;
+      if (activeCharIndex >= token.start && activeCharIndex < token.end) {
+        currentWordIndex = i;
+        break;
+      }
+      if (token.start <= activeCharIndex) {
+        currentWordIndex = i;
+      }
+    }
+  }
+
+  return (
+    <div className="border-b border-[#27272A] px-4 py-2.5 sm:px-6">
+      <AnimatePresence mode="wait">
+        <motion.p
+          key={`caption-${sceneNumber}`}
+          initial={{ opacity: 0, y: 3 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -3 }}
+          transition={{ duration: 0.18, ease: EDITORIAL_EASE }}
+          className="mx-auto max-w-4xl text-center text-xs leading-relaxed sm:text-[13px]"
+        >
+          {tokens.map((token, idx) => {
+            if (!token.isWord) {
+              return <span key={`ws-${idx}`}>{token.text}</span>;
+            }
+            if (isFinished || currentWordIndex === -1) {
+              return (
+                <span key={`w-${idx}`} className="text-[#FAFAFA]">
+                  {token.text}
+                </span>
+              );
+            }
+            const isActiveOrSpoken = idx <= currentWordIndex;
+            const isCurrent = idx === currentWordIndex;
+            return (
+              <span
+                key={`w-${idx}`}
+                className={cn(
+                  "transition-colors duration-150",
+                  isCurrent
+                    ? "text-[#FAFAFA] underline decoration-[#52525B] decoration-1 underline-offset-4"
+                    : isActiveOrSpoken
+                    ? "text-[#FAFAFA]"
+                    : "text-[#71717A]"
+                )}
+              >
+                {token.text}
+              </span>
+            );
+          })}
+        </motion.p>
+      </AnimatePresence>
+    </div>
+  );
+}
 
 interface RepoVideoExplainerProps {
   report: AuditReport;
@@ -155,6 +915,8 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
   const [isMuted, setIsMuted] = useState(false);
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
   const [sceneProgress, setSceneProgress] = useState(0);
+  const [charOffset, setCharOffset] = useState(0);
+  const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [speechUnavailableForRun, setSpeechUnavailableForRun] = useState(false);
 
   const safeIndex = Math.min(currentIndex, Math.max(0, scenes.length - 1));
@@ -216,10 +978,13 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
 
       if (fromIndex < scenesLengthRef.current - 1) {
         progressRef.current = 0;
+        setCharOffset(0);
+        setSelectedFile(null);
         setSceneProgress(0);
         setCurrentIndex(fromIndex + 1);
       } else {
         progressRef.current = 100;
+        setCharOffset(0);
         setSceneProgress(100);
         isPlayingRef.current = false;
         setIsPlaying(false);
@@ -313,6 +1078,7 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
             safeBaseOffset + event.charIndex
           );
           charOffsetRef.current = absoluteChar;
+          setCharOffset(absoluteChar);
 
           const charPct =
             narration.length > 0
@@ -435,6 +1201,8 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
       boundaryPctRef.current = 0;
       speedAtPauseRef.current = null;
       setSpeechUnavailableForRun(false);
+      setCharOffset(0);
+      setSelectedFile(null);
       setSceneProgress(0);
       isPlayingRef.current = true;
       setIsPlaying(true);
@@ -495,6 +1263,8 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
     progressRef.current = 0;
     boundaryPctRef.current = 0;
     speedAtPauseRef.current = null;
+    setCharOffset(0);
+    setSelectedFile(null);
     setSceneProgress(0);
 
     if (index !== safeIndex) {
@@ -552,51 +1322,71 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
     }
   };
 
+  const handleToggleFileChip = (filePath: string) => {
+    setSelectedFile((prev) => (prev === filePath ? null : filePath));
+  };
+
   const voiceStatusLabel = !speechSupported
-    ? "Timer Mode"
+    ? "TIMER MODE"
     : isMuted
-    ? "Voice Muted"
+    ? "MUTED"
     : speechUnavailableForRun
-    ? "Auto-Timer Fallback"
+    ? "FALLBACK TIMER"
     : isPlaying
-    ? "Voice Narrating"
-    : "Voice Ready";
+    ? "VOICE ACTIVE"
+    : "VOICE READY";
 
   if (!activeScene) {
     return null;
   }
 
+  const sceneKind = resolveSceneKind(activeScene);
+  const estimatedCharFromProgress = Math.floor(
+    (sceneProgress / 100) * activeScene.narration.length
+  );
+  const activeSubtitleChar =
+    charOffset > 0
+      ? charOffset
+      : !canSpeak || sceneProgress > 8
+      ? estimatedCharFromProgress
+      : 0;
+
   return (
-    <div className="relative flex aspect-video min-h-[420px] w-full flex-col justify-between overflow-hidden rounded-lg border border-[#1E293B] bg-[#0F172A] text-[#F8FAFC] shadow-lg">
-      {/* Subtle architectural backdrop glow */}
+    <div className="relative flex min-h-[520px] w-full flex-col justify-between overflow-hidden rounded-lg border border-[#27272A] bg-[#09090B] text-[#FAFAFA] md:aspect-video md:min-h-[480px]">
+      {/* Subtle 1px Architectural Grid Overlay */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(99,102,241,0.14),_transparent_62%)]"
+        className="pointer-events-none absolute inset-0 opacity-[0.04]"
+        style={{
+          backgroundImage:
+            "linear-gradient(to right, #FAFAFA 1px, transparent 1px), linear-gradient(to bottom, #FAFAFA 1px, transparent 1px)",
+          backgroundSize: "32px 32px",
+        }}
       />
 
-      {/* Top Bar */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-b border-[#1E293B]/90 bg-[#0B1120]/70 px-4 py-3 sm:px-6">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="inline-flex items-center gap-1.5 rounded border border-[#334155] bg-[#1E293B]/80 px-2.5 py-1 font-mono text-xs font-medium text-[#E2E8F0]">
-            <Film className="h-3.5 w-3.5 text-indigo-400" />
-            <span>
-              {report.owner}/{report.repoName}
-            </span>
+      {/* Top Cinema Telemetry Header */}
+      <div className="relative z-10 flex h-11 items-center justify-between gap-3 border-b border-[#27272A] bg-[#0C0C0E] px-4 sm:px-6">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="truncate font-mono text-xs font-medium text-[#FAFAFA]">
+            {report.owner}/{report.repoName}
           </span>
-          <span className="rounded border border-indigo-400/30 bg-indigo-500/15 px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-indigo-200">
-            Scene {safeIndex + 1} / {scenes.length}
+          <span className="shrink-0 rounded border border-[#27272A] bg-[#121215] px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[#A1A1AA]">
+            SCENE {String(safeIndex + 1).padStart(2, "0")} /{" "}
+            {String(scenes.length).padStart(2, "0")}
           </span>
         </div>
 
-        <div className="flex items-center gap-2 rounded-full border border-[#334155] bg-[#1E293B]/75 px-3 py-1 font-mono text-[11px] text-[#CBD5E1]">
+        <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tracking-wider text-[#A1A1AA]">
           <span
             className={cn(
-              "h-2 w-2 rounded-full",
+              "h-1.5 w-1.5 rounded-full",
               isPlaying && canSpeak
-                ? "animate-pulse bg-emerald-400"
+                ? "bg-[#10B981]"
+                : isMuted
+                ? "bg-[#71717A]"
                 : isPlaying
-                ? "animate-pulse bg-indigo-400"
-                : "bg-slate-500"
+                ? "bg-[#FAFAFA]"
+                : "bg-[#52525B]"
             )}
           />
           <span>{voiceStatusLabel}</span>
@@ -604,120 +1394,100 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
       </div>
 
       {/* Animated Visual Stage */}
-      <div className="relative z-10 flex flex-1 flex-col justify-center px-5 py-6 sm:px-10">
+      <div className="relative z-10 flex flex-1 flex-col justify-center px-4 py-4 sm:px-8 sm:py-5">
         <AnimatePresence mode="wait">
           <motion.div
             key={`${activeScene.sceneNumber}-${activeScene.badge}`}
-            initial={{ opacity: 0, y: 12 }}
+            initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-            transition={{ duration: 0.28, ease: "easeOut" }}
-            className="mx-auto flex w-full max-w-4xl flex-col gap-5"
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18, ease: EDITORIAL_EASE }}
+            className="mx-auto flex w-full max-w-4xl flex-col gap-3.5"
           >
-            {/* Scene Badge + Title */}
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="inline-flex items-center rounded-full border border-indigo-400/35 bg-indigo-500/15 px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
+            {/* Scene Eyebrow Strip */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span
+                className={cn(
+                  "inline-flex items-center rounded border px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider",
+                  sceneKind === "risk"
+                    ? "border-[#EF4444]/40 bg-[#121215] text-[#EF4444]"
+                    : sceneKind === "hardening"
+                    ? "border-[#10B981]/40 bg-[#121215] text-[#10B981]"
+                    : "border-[#27272A] bg-[#121215] text-[#A1A1AA]"
+                )}
+              >
                 {activeScene.badge}
               </span>
-              <span className="font-mono text-xs text-[#94A3B8]">
+              <span className="font-mono text-xs text-[#71717A]">
                 {String(safeIndex + 1).padStart(2, "0")} — {activeScene.title}
               </span>
             </div>
 
-            {/* Bold Visual Headline */}
-            <h2 className="text-xl font-bold tracking-tight text-[#F8FAFC] sm:text-3xl">
-              {activeScene.visualHeadline}
-            </h2>
-
-            {/* Optional Animated Flow Diagram */}
-            {activeScene.flowFrom || activeScene.flowTo ? (
-              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-[#1E293B] bg-[#1E293B]/45 px-4 py-3">
-                <div className="rounded-md border border-[#334155] bg-[#0F172A] px-3 py-1.5 font-mono text-xs font-medium text-[#E2E8F0]">
-                  {activeScene.flowFrom ?? "Source"}
-                </div>
-
-                <div className="flex items-center gap-1.5 text-indigo-400">
-                  <motion.span
-                    className="h-1.5 w-1.5 rounded-full bg-indigo-400"
-                    animate={{ opacity: [0.25, 1, 0.25] }}
-                    transition={{
-                      repeat: Infinity,
-                      duration: 1.2,
-                      ease: "easeInOut",
-                    }}
-                  />
-                  <span className="h-px w-6 bg-indigo-400/60 sm:w-10" />
-                  <motion.div
-                    animate={{ x: [0, 4, 0] }}
-                    transition={{
-                      repeat: Infinity,
-                      duration: 1.2,
-                      ease: "easeInOut",
-                    }}
-                  >
-                    <ArrowRight className="h-4 w-4 text-indigo-300" />
-                  </motion.div>
-                </div>
-
-                <div className="rounded-md border border-indigo-400/35 bg-indigo-950/50 px-3 py-1.5 font-mono text-xs font-medium text-indigo-200">
-                  {activeScene.flowTo ?? "Target"}
-                </div>
-              </div>
-            ) : null}
-
-            {/* Crisp Takeaway Bullets */}
-            <ul className="grid gap-2.5 sm:grid-cols-3">
-              {activeScene.visualPoints.slice(0, 3).map((point, idx) => (
-                <motion.li
-                  key={point}
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.06 * (idx + 1), duration: 0.22 }}
-                  className="flex items-start gap-2.5 rounded-md border border-[#1E293B] bg-[#1E293B]/40 p-3 text-xs leading-relaxed text-[#CBD5E1] sm:text-[13px]"
-                >
-                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400" />
-                  <span>{point}</span>
-                </motion.li>
-              ))}
-            </ul>
-
-            {/* Highlighted Monospace File Badges */}
-            {activeScene.highlightedFiles.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-2">
-                {activeScene.highlightedFiles.map((filePath) => (
-                  <span
-                    key={filePath}
-                    className="inline-flex items-center gap-1.5 rounded border border-[#334155] bg-[#0B1120]/90 px-2.5 py-1 font-mono text-[11px] text-[#CBD5E1]"
-                  >
-                    <FileCode2 className="h-3 w-3 shrink-0 text-indigo-400" />
-                    <span className="truncate max-w-[260px] sm:max-w-none">
-                      {filePath}
-                    </span>
-                  </span>
-                ))}
-              </div>
-            ) : null}
+            {/* Scene-Specific Bespoke Layout */}
+            {sceneKind === "overview" ? (
+              <SceneOverviewStage
+                scene={activeScene}
+                report={report}
+                sceneProgress={sceneProgress}
+                isPlaying={isPlaying}
+                speed={speed}
+                selectedFile={selectedFile}
+                onSelectFile={handleToggleFileChip}
+              />
+            ) : sceneKind === "architecture" ? (
+              <SceneArchitectureStage
+                scene={activeScene}
+                report={report}
+                sceneProgress={sceneProgress}
+                isPlaying={isPlaying}
+                speed={speed}
+                selectedFile={selectedFile}
+                onSelectFile={handleToggleFileChip}
+              />
+            ) : sceneKind === "dataflow" ? (
+              <SceneDataFlowStage
+                scene={activeScene}
+                report={report}
+                sceneProgress={sceneProgress}
+                isPlaying={isPlaying}
+                speed={speed}
+                selectedFile={selectedFile}
+                onSelectFile={handleToggleFileChip}
+              />
+            ) : sceneKind === "risk" ? (
+              <SceneRiskStage
+                scene={activeScene}
+                report={report}
+                sceneProgress={sceneProgress}
+                isPlaying={isPlaying}
+                speed={speed}
+                selectedFile={selectedFile}
+                onSelectFile={handleToggleFileChip}
+              />
+            ) : (
+              <SceneHardeningStage
+                scene={activeScene}
+                report={report}
+                sceneProgress={sceneProgress}
+                isPlaying={isPlaying}
+                speed={speed}
+                selectedFile={selectedFile}
+                onSelectFile={handleToggleFileChip}
+              />
+            )}
           </motion.div>
         </AnimatePresence>
       </div>
 
-      {/* Bottom Kinetic Subtitle Bar + Interactive Player Controls */}
-      <div className="relative z-10 border-t border-[#1E293B] bg-[#0B1120]/90">
-        {/* Kinetic Subtitle Strip */}
-        <div className="border-b border-[#1E293B]/80 px-4 py-3 sm:px-6">
-          <AnimatePresence mode="wait">
-            <motion.p
-              key={`caption-${activeScene.sceneNumber}`}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.2 }}
-              className="mx-auto max-w-4xl text-center text-xs leading-relaxed text-[#E2E8F0] sm:text-sm"
-            >
-              {activeScene.narration}
-            </motion.p>
-          </AnimatePresence>
-        </div>
+      {/* Bottom Subtitle Strip + Player Controls */}
+      <div className="relative z-10 border-t border-[#27272A] bg-[#0C0C0E]/95">
+        <KineticSubtitleBar
+          sceneNumber={activeScene.sceneNumber}
+          narration={activeScene.narration}
+          activeCharIndex={activeSubtitleChar}
+          isPlaying={isPlaying}
+          isFinished={isFinished}
+        />
 
         {/* Timeline & Player Controls */}
         <div className="flex flex-col gap-3 px-4 py-3 sm:px-6">
@@ -740,12 +1510,12 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
                   onClick={() => handleSelectScene(idx)}
                   aria-label={`Jump to scene ${idx + 1}: ${scene.title}`}
                   title={`Scene ${idx + 1}: ${scene.title}`}
-                  className="group relative h-2 w-full overflow-hidden rounded-full bg-[#1E293B] transition-colors hover:bg-[#334155]"
+                  className="group relative h-1.5 w-full overflow-hidden rounded-sm bg-[#27272A] transition-colors hover:bg-[#3F3F46]"
                 >
                   <div
                     className={cn(
-                      "h-full rounded-full transition-[width] duration-75",
-                      idx <= safeIndex ? "bg-indigo-400" : "bg-transparent"
+                      "h-full rounded-sm transition-[width] duration-75",
+                      idx <= safeIndex ? "bg-[#FAFAFA]" : "bg-transparent"
                     )}
                     style={{ width: `${Math.max(0, Math.min(100, fillPercent))}%` }}
                   />
@@ -761,7 +1531,7 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
               <button
                 type="button"
                 onClick={handleTogglePlay}
-                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-400/40 bg-indigo-500/20 px-3 py-1.5 font-mono text-xs font-semibold text-indigo-100 transition-colors hover:bg-indigo-500/30"
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#3F3F46] bg-[#121215] px-3 py-1.5 font-mono text-xs font-medium text-[#FAFAFA] transition-colors duration-[180ms] hover:border-[#52525B] hover:bg-[#18181B]"
               >
                 {isPlaying ? (
                   <>
@@ -791,10 +1561,10 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
                       onClick={() => handleSelectScene(idx)}
                       title={`${scene.badge}: ${scene.title}`}
                       className={cn(
-                        "rounded border px-2 py-1 font-mono text-[11px] font-medium tabular-nums transition-colors",
+                        "rounded-md border px-2 py-1 font-mono text-[11px] font-medium tabular-nums transition-colors duration-[180ms]",
                         isCurrent
-                          ? "border-indigo-400/50 bg-indigo-500/25 text-indigo-100"
-                          : "border-[#334155] bg-[#1E293B]/60 text-[#94A3B8] hover:border-[#475569] hover:text-[#F8FAFC]"
+                          ? "border-[#FAFAFA]/40 bg-[#18181B] text-[#FAFAFA]"
+                          : "border-[#27272A] bg-[#09090B] text-[#71717A] hover:border-[#3F3F46] hover:text-[#FAFAFA]"
                       )}
                     >
                       {String(idx + 1).padStart(2, "0")}
@@ -818,12 +1588,12 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
                     : "Web Speech synthesis unavailable in this browser"
                 }
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 font-mono text-xs font-medium transition-colors",
+                  "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 font-mono text-xs font-medium transition-colors duration-[180ms]",
                   !speechSupported
-                    ? "cursor-not-allowed border-[#1E293B] bg-[#0F172A] text-[#64748B]"
+                    ? "cursor-not-allowed border-[#27272A] bg-[#09090B] text-[#52525B]"
                     : isMuted
-                    ? "border-[#334155] bg-[#1E293B]/60 text-[#94A3B8] hover:text-[#F8FAFC]"
-                    : "border-emerald-500/35 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                    ? "border-[#27272A] bg-[#09090B] text-[#A1A1AA] hover:border-[#3F3F46] hover:text-[#FAFAFA]"
+                    : "border-[#10B981]/35 bg-[#121215] text-[#10B981] hover:border-[#10B981]/55"
                 )}
               >
                 {isMuted || !speechSupported ? (
@@ -838,9 +1608,9 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
                 type="button"
                 onClick={handleCycleSpeed}
                 title="Cycle playback speed"
-                className="inline-flex items-center gap-1 rounded-md border border-[#334155] bg-[#1E293B]/60 px-2.5 py-1.5 font-mono text-xs font-medium tabular-nums text-[#E2E8F0] transition-colors hover:border-[#475569] hover:bg-[#1E293B]"
+                className="inline-flex items-center gap-1 rounded-md border border-[#27272A] bg-[#121215] px-2.5 py-1.5 font-mono text-xs font-medium tabular-nums text-[#FAFAFA] transition-colors duration-[180ms] hover:border-[#3F3F46] hover:bg-[#18181B]"
               >
-                <Gauge className="h-3.5 w-3.5 text-indigo-400" />
+                <Gauge className="h-3.5 w-3.5 text-[#A1A1AA]" />
                 <span>{speed}x</span>
               </button>
             </div>
