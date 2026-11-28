@@ -11,8 +11,9 @@ import type {
   WalkthroughScene,
 } from "@/types/audit";
 
-const PRIMARY_MODEL = "gemini-4-hydrogen";
+const PRIMARY_MODEL = "gemini-3.8-flash";
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
+const GEMINI_TIMEOUT_MS = 45_000;
 
 export class GeminiConfigError extends Error {
   constructor(message: string) {
@@ -328,8 +329,21 @@ function isRateLimitError(err: unknown): boolean {
   return (
     message.includes("429") ||
     message.includes("rate limit") ||
+    message.includes("too many requests") ||
     message.includes("resource_exhausted") ||
     message.includes("quota")
+  );
+}
+
+function isTimeoutError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === "AbortError" || err.name === "TimeoutError") return true;
+  const message = err.message.toLowerCase();
+  return (
+    message.includes("timed out") ||
+    message.includes("timeout") ||
+    message.includes("aborted") ||
+    message.includes("deadline exceeded")
   );
 }
 
@@ -484,33 +498,86 @@ export async function runGeminiSecurityAudit(
 
   const ai = new GoogleGenAI({ apiKey });
   const contents = buildUserPrompt(ingested);
+  const deadline = Date.now() + GEMINI_TIMEOUT_MS;
 
-  const invokeModel = async (model: string) => {
-    const response = await ai.models.generateContent({
-      model,
-      contents,
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
-        temperature: 0.15,
-        responseMimeType: "application/json",
-        responseSchema: AUDIT_RESPONSE_SCHEMA,
-      },
+  const invokeModel = async (model: string, timeoutMs: number) => {
+    const boundedTimeoutMs = Math.max(1_000, timeoutMs);
+    const controller = new AbortController();
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => {
+        controller.abort();
+        reject(
+          new GeminiAuditError(
+            `Gemini audit timed out after ${Math.round(GEMINI_TIMEOUT_MS / 1000)}s while waiting for ${model}. Please try again.`
+          )
+        );
+      }, boundedTimeoutMs);
     });
-    const text = response.text?.trim();
-    if (!text) {
-      throw new GeminiAuditError(`Model ${model} returned an empty response.`);
+
+    try {
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model,
+          contents,
+          config: {
+            systemInstruction: SYSTEM_INSTRUCTION,
+            temperature: 0.15,
+            responseMimeType: "application/json",
+            responseSchema: AUDIT_RESPONSE_SCHEMA,
+            abortSignal: controller.signal,
+            httpOptions: { timeout: boundedTimeoutMs },
+          },
+        }),
+        timeoutPromise,
+      ]);
+
+      const text = response.text?.trim();
+      if (!text) {
+        throw new GeminiAuditError(`Model ${model} returned an empty response.`);
+      }
+      return text;
+    } catch (err: unknown) {
+      if (err instanceof GeminiAuditError) {
+        throw err;
+      }
+      if (isTimeoutError(err)) {
+        throw new GeminiAuditError(
+          `Gemini audit timed out after ${Math.round(GEMINI_TIMEOUT_MS / 1000)}s while waiting for ${model}. Please try again.`
+        );
+      }
+      throw err;
+    } finally {
+      if (timeoutId !== undefined) {
+        clearTimeout(timeoutId);
+      }
     }
-    return text;
   };
 
   let rawResponseText: string;
   try {
-    rawResponseText = await invokeModel(PRIMARY_MODEL);
+    rawResponseText = await invokeModel(PRIMARY_MODEL, GEMINI_TIMEOUT_MS);
   } catch (primaryErr: unknown) {
     if (isRateLimitError(primaryErr)) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 1_000) {
+        throw new GeminiAuditError(
+          "Gemini primary model hit rate limits and the 45s audit timeout elapsed. Please wait a moment and try again."
+        );
+      }
+
       try {
-        rawResponseText = await invokeModel(FALLBACK_MODEL);
+        rawResponseText = await invokeModel(FALLBACK_MODEL, remainingMs);
       } catch (fallbackErr: unknown) {
+        if (isRateLimitError(fallbackErr)) {
+          throw new GeminiAuditError(
+            "Gemini API rate limit exceeded on both primary and fallback models. Please wait a moment and try again."
+          );
+        }
+        if (fallbackErr instanceof GeminiAuditError) {
+          throw fallbackErr;
+        }
         const msg =
           fallbackErr instanceof Error
             ? fallbackErr.message

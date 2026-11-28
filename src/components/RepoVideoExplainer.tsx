@@ -10,10 +10,13 @@ import {
 } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  ArrowDown,
   ArrowRight,
+  BookOpen,
   Check,
   FileCode2,
   Gauge,
+  Layers,
   Pause,
   Play,
   RotateCcw,
@@ -21,6 +24,9 @@ import {
   VolumeX,
 } from "lucide-react";
 import type {
+  ArchEdgeData,
+  ArchLayer,
+  ArchNodeData,
   AuditReport,
   Severity,
   VulnerabilityItem,
@@ -911,7 +917,7 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
   );
 
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
   const [sceneProgress, setSceneProgress] = useState(0);
@@ -1341,6 +1347,14 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
   }
 
   const sceneKind = resolveSceneKind(activeScene);
+  const totalDurationSeconds = scenes.reduce(
+    (sum, scene) => sum + scene.durationSeconds,
+    0
+  );
+  const durationBadgeLabel =
+    scenes.length === 5
+      ? "~45s • 5 Scenes"
+      : `~${totalDurationSeconds}s • ${scenes.length} Scenes`;
   const estimatedCharFromProgress = Math.floor(
     (sceneProgress / 100) * activeScene.narration.length
   );
@@ -1352,50 +1366,74 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
       : 0;
 
   return (
-    <div className="relative flex min-h-[520px] w-full flex-col justify-between overflow-hidden rounded-lg border border-[#27272A] bg-[#09090B] text-[#FAFAFA] md:aspect-video md:min-h-[480px]">
-      {/* Subtle 1px Architectural Grid Overlay */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-[0.04]"
-        style={{
-          backgroundImage:
-            "linear-gradient(to right, #FAFAFA 1px, transparent 1px), linear-gradient(to bottom, #FAFAFA 1px, transparent 1px)",
-          backgroundSize: "32px 32px",
-        }}
-      />
+    <div className="w-full">
+      <div className="relative flex min-h-[520px] w-full flex-col justify-between overflow-hidden rounded-lg border border-[#27272A] bg-[#09090B] text-[#FAFAFA] md:aspect-video md:min-h-[480px]">
+        {/* Subtle 1px Architectural Grid Overlay */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 opacity-[0.04]"
+          style={{
+            backgroundImage:
+              "linear-gradient(to right, #FAFAFA 1px, transparent 1px), linear-gradient(to bottom, #FAFAFA 1px, transparent 1px)",
+            backgroundSize: "32px 32px",
+          }}
+        />
 
-      {/* Top Cinema Telemetry Header */}
-      <div className="relative z-10 flex h-11 items-center justify-between gap-3 border-b border-[#27272A] bg-[#0C0C0E] px-4 sm:px-6">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="truncate font-mono text-xs font-medium text-[#FAFAFA]">
-            {report.owner}/{report.repoName}
-          </span>
-          <span className="shrink-0 rounded border border-[#27272A] bg-[#121215] px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[#A1A1AA]">
-            SCENE {String(safeIndex + 1).padStart(2, "0")} /{" "}
-            {String(scenes.length).padStart(2, "0")}
-          </span>
+        {/* Top Cinema Telemetry Header */}
+        <div className="relative z-10 flex h-11 items-center justify-between gap-3 border-b border-[#27272A] bg-[#0C0C0E] px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="truncate font-mono text-xs font-medium text-[#FAFAFA]">
+              {report.owner}/{report.repoName}
+            </span>
+            <span className="shrink-0 rounded border border-[#27272A] bg-[#121215] px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[#A1A1AA]">
+              SCENE {String(safeIndex + 1).padStart(2, "0")} /{" "}
+              {String(scenes.length).padStart(2, "0")}
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tracking-wider text-[#A1A1AA]">
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                isPlaying && canSpeak
+                  ? "bg-[#10B981]"
+                  : isMuted
+                  ? "bg-[#71717A]"
+                  : isPlaying
+                  ? "bg-[#FAFAFA]"
+                  : "bg-[#52525B]"
+              )}
+            />
+            <span>{voiceStatusLabel}</span>
+          </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tracking-wider text-[#A1A1AA]">
-          <span
-            className={cn(
-              "h-1.5 w-1.5 rounded-full",
-              isPlaying && canSpeak
-                ? "bg-[#10B981]"
-                : isMuted
-                ? "bg-[#71717A]"
-                : isPlaying
-                ? "bg-[#FAFAFA]"
-                : "bg-[#52525B]"
-            )}
-          />
-          <span>{voiceStatusLabel}</span>
-        </div>
-      </div>
+        {/* Animated Visual Stage */}
+        <div className="relative z-10 flex min-h-[250px] flex-1 flex-col justify-center px-4 py-4 sm:px-8 sm:py-5">
+          {!isPlaying && sceneProgress === 0 && safeIndex === 0 ? (
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#09090B]/55 p-4 backdrop-blur-[2px]">
+              <div className="flex max-w-md flex-col items-center gap-3.5 rounded-lg border border-[#27272A] bg-[#09090B]/85 px-6 py-5 text-center shadow-2xl">
+                <span className="inline-flex items-center rounded-full border border-[#27272A] bg-[#121215] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#A1A1AA]">
+                  {durationBadgeLabel}
+                </span>
 
-      {/* Animated Visual Stage */}
-      <div className="relative z-10 flex flex-1 flex-col justify-center px-4 py-4 sm:px-8 sm:py-5">
-        <AnimatePresence mode="wait">
+                <button
+                  type="button"
+                  onClick={handleTogglePlay}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-md bg-white px-5 py-2.5 text-sm font-semibold text-[#09090B] shadow-sm transition-colors hover:bg-[#E4E4E7] focus:outline-none focus:ring-2 focus:ring-white/40"
+                >
+                  <span aria-hidden="true">▶</span>
+                  <span>Play Repository Walkthrough</span>
+                </button>
+
+                <p className="text-xs text-[#A1A1AA]">
+                  Visual &amp; narrated tour of how this codebase works
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          <AnimatePresence mode="wait">
           <motion.div
             key={`${activeScene.sceneNumber}-${activeScene.badge}`}
             initial={{ opacity: 0, y: 6 }}
@@ -1617,6 +1655,504 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
           </div>
         </div>
       </div>
+      </div>
+
+      <RepoPlainEnglishGuide report={report} scenes={scenes} />
     </div>
+  );
+}
+
+const GUIDE_LAYER_ORDER: ArchLayer[] = [
+  "FRONTEND",
+  "API",
+  "AI_SERVICE",
+  "DATABASE",
+  "EXTERNAL",
+];
+
+const GUIDE_LAYER_META: Record<
+  ArchLayer,
+  { role: string; badgeClass: string; accentClass: string }
+> = {
+  FRONTEND: {
+    role: "Entry UI & Client",
+    badgeClass: "border-[#C7D2FE] bg-[#EEF2FF] text-[#4338CA]",
+    accentClass: "border-t-2 border-t-[#4F46E5]",
+  },
+  API: {
+    role: "Routes & Middleware",
+    badgeClass: "border-[#BAE6FD] bg-[#F0F9FF] text-[#0369A1]",
+    accentClass: "border-t-2 border-t-[#0284C7]",
+  },
+  AI_SERVICE: {
+    role: "AI Models & Agents",
+    badgeClass: "border-[#DDD6FE] bg-[#F5F3FF] text-[#6D28D9]",
+    accentClass: "border-t-2 border-t-[#7C3AED]",
+  },
+  DATABASE: {
+    role: "Data & Persistence",
+    badgeClass: "border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]",
+    accentClass: "border-t-2 border-t-[#059669]",
+  },
+  EXTERNAL: {
+    role: "External Services",
+    badgeClass: "border-[#E2E8F0] bg-[#F1F5F9] text-[#475569]",
+    accentClass: "border-t-2 border-t-[#64748B]",
+  },
+};
+
+interface KeyFileResponsibility {
+  filePath: string;
+  layer?: ArchLayer;
+  role: string;
+}
+
+function buildKeyFileResponsibilities(
+  report: AuditReport,
+  scenes: WalkthroughScene[]
+): KeyFileResponsibility[] {
+  const orderedPaths: string[] = [];
+  const seen = new Set<string>();
+
+  const registerPath = (rawPath: string) => {
+    const trimmed = rawPath.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    orderedPaths.push(trimmed);
+  };
+
+  for (const node of report.nodes) {
+    registerPath(node.filePath);
+  }
+  for (const scene of scenes) {
+    for (const filePath of scene.highlightedFiles) {
+      registerPath(filePath);
+    }
+  }
+
+  return orderedPaths.map((filePath) => {
+    const matchingNodes = report.nodes.filter(
+      (node) => node.filePath.trim() === filePath
+    );
+    const matchingVulns = report.vulnerabilities.filter(
+      (vuln) => vuln.filePath.trim() === filePath
+    );
+    const matchingScenes = scenes.filter((scene) =>
+      scene.highlightedFiles.some((f) => f.trim() === filePath)
+    );
+
+    let role: string;
+    if (matchingNodes.length > 0) {
+      role = Array.from(
+        new Set(
+          matchingNodes.map((node) => `${node.label} — ${node.summary}`)
+        )
+      ).join(" ");
+    } else if (matchingVulns.length > 0) {
+      const topFinding = matchingVulns[0];
+      role = `${topFinding.title} — ${topFinding.description}`;
+    } else if (matchingScenes.length > 0) {
+      const firstScene = matchingScenes[0];
+      const idx = firstScene.highlightedFiles.findIndex(
+        (f) => f.trim() === filePath
+      );
+      const pairedPoint = idx >= 0 ? firstScene.visualPoints[idx] : undefined;
+      role =
+        pairedPoint ??
+        `${firstScene.title} (${firstScene.badge}) — ${firstScene.visualHeadline}`;
+    } else {
+      role = "Core source file referenced in the repository architecture.";
+    }
+
+    return {
+      filePath,
+      layer: matchingNodes[0]?.layer,
+      role,
+    };
+  });
+}
+
+function RepoComponentFlowDiagram({
+  nodes,
+  edges,
+}: {
+  nodes: ArchNodeData[];
+  edges: ArchEdgeData[];
+}) {
+  const nodeById = useMemo(
+    () => new Map(nodes.map((node) => [node.id, node])),
+    [nodes]
+  );
+
+  const outgoingByNodeId = useMemo(() => {
+    const map = new Map<string, ArchEdgeData[]>();
+    for (const edge of edges) {
+      const existing = map.get(edge.source) ?? [];
+      existing.push(edge);
+      map.set(edge.source, existing);
+    }
+    return map;
+  }, [edges]);
+
+  const activeLayers = useMemo(() => {
+    const grouped = new Map<ArchLayer, ArchNodeData[]>();
+    for (const layer of GUIDE_LAYER_ORDER) {
+      grouped.set(layer, []);
+    }
+    for (const node of nodes) {
+      grouped.get(node.layer)?.push(node);
+    }
+    return GUIDE_LAYER_ORDER.map((layer) => ({
+      layer,
+      items: grouped.get(layer) ?? [],
+    })).filter((entry) => entry.items.length > 0);
+  }, [nodes]);
+
+  if (nodes.length === 0) {
+    return (
+      <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-6 text-center text-xs text-[#64748B]">
+        No architectural nodes were mapped for this repository.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Horizontal / Stacked Tiered Architecture Flow */}
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-stretch lg:gap-2">
+        {activeLayers.map((group, idx) => {
+          const meta = GUIDE_LAYER_META[group.layer];
+          return (
+            <div
+              key={group.layer}
+              className="flex min-w-0 flex-1 flex-col gap-2.5 lg:flex-row lg:items-stretch lg:gap-2"
+            >
+              <div
+                className={cn(
+                  "flex min-w-0 flex-1 flex-col gap-2.5 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3",
+                  meta.accentClass
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={cn(
+                      "rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold",
+                      meta.badgeClass
+                    )}
+                  >
+                    {group.layer}
+                  </span>
+                  <span className="truncate font-mono text-[10px] text-[#64748B]">
+                    {meta.role}
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  {group.items.map((node) => {
+                    const outgoing = outgoingByNodeId.get(node.id) ?? [];
+                    return (
+                      <div
+                        key={node.id}
+                        className="rounded border border-[#E2E8F0] bg-white px-2.5 py-2 shadow-2xs"
+                      >
+                        <div className="truncate text-xs font-semibold text-[#0F172A]">
+                          {node.label}
+                        </div>
+                        <div className="mt-0.5 truncate font-mono text-[10px] text-[#64748B]">
+                          {node.filePath}
+                        </div>
+                        {outgoing.length > 0 ? (
+                          <div className="mt-1.5 flex flex-wrap gap-1 border-t border-[#F1F5F9] pt-1.5">
+                            {outgoing.slice(0, 2).map((edge) => {
+                              const targetNode = nodeById.get(edge.target);
+                              return (
+                                <span
+                                  key={edge.id}
+                                  className="inline-flex max-w-full items-center gap-1 truncate rounded bg-[#F8FAFC] px-1.5 py-0.5 font-mono text-[10px] text-[#475569]"
+                                >
+                                  <ArrowRight className="h-2.5 w-2.5 shrink-0 text-[#64748B]" />
+                                  <span className="truncate">
+                                    {targetNode?.label ?? edge.target}
+                                  </span>
+                                </span>
+                              );
+                            })}
+                            {outgoing.length > 2 ? (
+                              <span className="font-mono text-[10px] text-[#64748B]">
+                                +{outgoing.length - 2} more
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {idx < activeLayers.length - 1 ? (
+                <div
+                  aria-hidden="true"
+                  className="flex shrink-0 items-center justify-center text-[#94A3B8]"
+                >
+                  <ArrowDown className="h-4 w-4 lg:hidden" />
+                  <ArrowRight className="hidden h-4 w-4 lg:block" />
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Explicit Directed Data-Flow Connections from report.edges */}
+      {edges.length > 0 ? (
+        <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+              Directed Data Flow Edges
+            </span>
+            <span className="font-mono text-[11px] tabular-nums text-[#64748B]">
+              {edges.length} {edges.length === 1 ? "connection" : "connections"}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+            {edges.map((edge) => {
+              const sourceNode = nodeById.get(edge.source);
+              const targetNode = nodeById.get(edge.target);
+              return (
+                <div
+                  key={edge.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
+                >
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-[#0F172A]">
+                      {sourceNode?.label ?? edge.source}
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#4F46E5]" />
+                    <span className="font-medium text-[#0F172A]">
+                      {targetNode?.label ?? edge.target}
+                    </span>
+                  </div>
+                  <span className="shrink-0 rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 font-mono text-[10px] text-[#475569]">
+                    {edge.protocol ? `${edge.protocol} · ` : ""}
+                    {edge.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function RepoPlainEnglishGuide({
+  report,
+  scenes,
+}: {
+  report: AuditReport;
+  scenes: WalkthroughScene[];
+}) {
+  const scene1 = scenes.find((scene) => scene.sceneNumber === 1) ?? scenes[0];
+  const scene3 =
+    scenes.find((scene) => scene.sceneNumber === 3) ??
+    scenes.find((scene) => scene.badge.toUpperCase().trim() === "DATA FLOW") ??
+    scenes[2];
+
+  const keyFiles = useMemo(
+    () => buildKeyFileResponsibilities(report, scenes),
+    [report, scenes]
+  );
+
+  return (
+    <section
+      aria-labelledby="repo-guide-heading"
+      className="mt-6 rounded-lg border border-[#E2E8F0] bg-white p-6 text-[#0F172A] shadow-xs"
+    >
+      {/* Card Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] pb-4">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-md border border-[#E2E8F0] bg-[#F8FAFC] text-[#4338CA]">
+            <BookOpen className="h-4 w-4" />
+          </div>
+          <div>
+            <h2
+              id="repo-guide-heading"
+              className="text-base font-semibold tracking-tight text-[#0F172A]"
+            >
+              Repository Architecture &amp; Plain-English Guide
+            </h2>
+            <p className="font-mono text-xs text-[#64748B]">
+              {report.owner}/{report.repoName} • {report.nodes.length} mapped
+              components • {keyFiles.length} key files
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-6 space-y-8">
+        {/* 1. What This Repository Does */}
+        <div className="space-y-4">
+          <h3 className="text-sm font-semibold text-[#0F172A]">
+            What This Repository Does
+          </h3>
+          <p className="text-sm leading-relaxed text-[#334155]">
+            {report.summary}
+          </p>
+
+          {(scene1 || scene3) ? (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {scene1 ? (
+                <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#4338CA]">
+                      Scene 01 · {scene1.badge}
+                    </span>
+                    <span className="text-xs font-medium text-[#0F172A]">
+                      {scene1.title}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-xs font-semibold text-[#0F172A]">
+                    {scene1.visualHeadline}
+                  </p>
+                  {scene1.narration.trim() !== report.summary.trim() ? (
+                    <p className="mt-1.5 text-xs leading-relaxed text-[#475569]">
+                      {scene1.narration}
+                    </p>
+                  ) : null}
+                  {scene1.visualPoints.length > 0 ? (
+                    <ul className="mt-3 space-y-1.5">
+                      {scene1.visualPoints.map((point) => (
+                        <li
+                          key={point}
+                          className="flex items-start gap-2 text-xs leading-relaxed text-[#334155]"
+                        >
+                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#4F46E5]" />
+                          <span>{point}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {scene3 ? (
+                <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#0369A1]">
+                      Scene {String(scene3.sceneNumber).padStart(2, "0")} ·{" "}
+                      {scene3.badge}
+                    </span>
+                    <span className="text-xs font-medium text-[#0F172A]">
+                      {scene3.title}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-xs font-semibold text-[#0F172A]">
+                    {scene3.visualHeadline}
+                  </p>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#475569]">
+                    {scene3.narration}
+                  </p>
+                  {scene3.visualPoints.length > 0 ? (
+                    <ul className="mt-3 space-y-1.5">
+                      {scene3.visualPoints.map((point) => (
+                        <li
+                          key={point}
+                          className="flex items-start gap-2 text-xs leading-relaxed text-[#334155]"
+                        >
+                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#0284C7]" />
+                          <span>{point}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        {/* 2. Visual Component Flow Diagram */}
+        <div className="space-y-3 border-t border-[#E2E8F0] pt-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Layers className="h-4 w-4 text-[#64748B]" />
+              <h3 className="text-sm font-semibold text-[#0F172A]">
+                Visual Component Flow Diagram
+              </h3>
+            </div>
+            <span className="font-mono text-[11px] text-[#64748B]">
+              Entry (FRONTEND / API) → Services (AI_SERVICE / DATABASE / EXTERNAL)
+            </span>
+          </div>
+
+          <RepoComponentFlowDiagram nodes={report.nodes} edges={report.edges} />
+        </div>
+
+        {/* 3. Key Files & Responsibilities Table */}
+        <div className="space-y-3 border-t border-[#E2E8F0] pt-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <FileCode2 className="h-4 w-4 text-[#64748B]" />
+              <h3 className="text-sm font-semibold text-[#0F172A]">
+                Key Files &amp; Responsibilities
+              </h3>
+            </div>
+            <span className="font-mono text-[11px] tabular-nums text-[#64748B]">
+              {keyFiles.length} unique {keyFiles.length === 1 ? "file" : "files"}
+            </span>
+          </div>
+
+          {keyFiles.length > 0 ? (
+            <div className="overflow-x-auto rounded-md border border-[#E2E8F0]">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] font-mono text-[11px] uppercase tracking-wider text-[#64748B]">
+                    <th scope="col" className="px-4 py-2.5 font-medium">
+                      File Path
+                    </th>
+                    <th scope="col" className="px-4 py-2.5 font-medium">
+                      Plain-English Role
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E8F0] bg-white">
+                  {keyFiles.map((item) => (
+                    <tr
+                      key={item.filePath}
+                      className="transition-colors hover:bg-[#F8FAFC]"
+                    >
+                      <td className="px-4 py-3 align-top font-mono text-xs font-medium text-[#0F172A]">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="break-all">{item.filePath}</span>
+                          {item.layer ? (
+                            <span
+                              className={cn(
+                                "rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold",
+                                GUIDE_LAYER_META[item.layer].badgeClass
+                              )}
+                            >
+                              {item.layer}
+                            </span>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 align-top text-xs leading-relaxed text-[#475569]">
+                        {item.role}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-4 text-xs text-[#64748B]">
+              No highlighted files were included in this report.
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }

@@ -42,6 +42,7 @@ HTTP security headers in `next.config.ts`, `.env` gitignored, server-only API ke
 - [x] Step 7B (branch feat/video-walkthrough): 16:9 RepoVideoExplainer player with Framer Motion & Web Speech narration
 - [x] Step 7C (branch feat/video-walkthrough): Word-synced progress bar (onboundary) and true mid-sentence pause/resume
 - [x] Step 7D (branch feat/video-walkthrough): Bespoke editorial 5-scene storyboard schematics in RepoVideoExplainer
+- [x] Step 7E (branch feat/video-walkthrough): Center play overlay, fast parallel ingestion, and written visual repo guide below player
 
 ## Next Step
 Merge feat/video-walkthrough into main & Deploy to Vercel

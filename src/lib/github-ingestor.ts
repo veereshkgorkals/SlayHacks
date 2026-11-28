@@ -28,9 +28,10 @@ export class GitHubIngestError extends Error {
 }
 
 const SEGMENT_REGEX = /^[A-Za-z0-9_.-]+$/;
-const MAX_FILES = 18;
-const MAX_FILE_CHARS = 6_000;
-const MAX_BUNDLE_CHARS = 65_000;
+const MAX_FILES = 12;
+const MAX_FILE_CHARS = 4_500;
+const MAX_BUNDLE_CHARS = 35_000;
+const REQUEST_TIMEOUT_MS = 8_000;
 
 const githubUrlSchema = z
   .string()
@@ -304,8 +305,35 @@ interface GitHubTreeResponse {
   tree: GitHubTreeItem[];
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  context: string
+): Promise<Response> {
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (err: unknown) {
+    if (
+      err instanceof Error &&
+      (err.name === "TimeoutError" || err.name === "AbortError")
+    ) {
+      throw new GitHubIngestError(
+        `GitHub API request timed out after ${REQUEST_TIMEOUT_MS / 1000}s while ${context}.`,
+        504
+      );
+    }
+    throw new GitHubIngestError(
+      `Network error while ${context}.`,
+      502
+    );
+  }
+}
+
 /**
- * Fetches metadata, recursive tree, and up to 18 high-signal source files from a public GitHub repo.
+ * Fetches metadata, recursive tree, and up to 12 high-signal source files from a public GitHub repo.
  */
 export async function ingestGitHubRepo(
   rawUrl: string
@@ -314,9 +342,10 @@ export async function ingestGitHubRepo(
   const headers = buildGitHubHeaders();
 
   // 1. Fetch repository metadata
-  const metaRes = await fetch(
+  const metaRes = await fetchWithTimeout(
     `https://api.github.com/repos/${owner}/${repoName}`,
-    { headers, cache: "no-store" }
+    { headers, cache: "no-store" },
+    "fetching repository metadata"
   );
   if (!metaRes.ok) {
     handleGitHubResponseError(metaRes, "fetching repository metadata");
@@ -332,11 +361,12 @@ export async function ingestGitHubRepo(
   const defaultBranch = meta.default_branch || "main";
 
   // 2. Fetch recursive file tree
-  const treeRes = await fetch(
+  const treeRes = await fetchWithTimeout(
     `https://api.github.com/repos/${owner}/${repoName}/git/trees/${encodeURIComponent(
       defaultBranch
     )}?recursive=1`,
-    { headers, cache: "no-store" }
+    { headers, cache: "no-store" },
+    "fetching repository tree"
   );
   if (!treeRes.ok) {
     handleGitHubResponseError(treeRes, "fetching repository tree");
@@ -344,7 +374,7 @@ export async function ingestGitHubRepo(
   const treeData = (await treeRes.json()) as GitHubTreeResponse;
   const blobs = (treeData.tree ?? []).filter((item) => item.type === "blob");
 
-  // 3. Filter and prioritize high-signal files
+  // 3. Filter and prioritize high-signal files (capped at top 12)
   const candidates = blobs
     .filter((item) => !shouldIgnorePath(item.path))
     .map((item) => ({
@@ -355,7 +385,14 @@ export async function ingestGitHubRepo(
     .sort((a, b) => b.score - a.score || a.path.length - b.path.length)
     .slice(0, MAX_FILES);
 
-  // 4. Fetch raw content with strict character caps
+  if (candidates.length === 0) {
+    throw new GitHubIngestError(
+      "No analyzable source code files found in this repository.",
+      422
+    );
+  }
+
+  // 4. Fetch raw content in parallel with an 8000ms per-request timeout & strict character caps
   const rawHeaders: Record<string, string> = {
     "User-Agent": "AegisLens-Auditor",
   };
@@ -376,6 +413,7 @@ export async function ingestGitHubRepo(
         const res = await fetch(rawUrlEndpoint, {
           headers: rawHeaders,
           cache: "no-store",
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         if (!res.ok) return null;
         const text = await res.text();
