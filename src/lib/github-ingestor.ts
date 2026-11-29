@@ -28,9 +28,9 @@ export class GitHubIngestError extends Error {
 }
 
 const SEGMENT_REGEX = /^[A-Za-z0-9_.-]+$/;
-const MAX_FILES = 10;
-const MAX_FILE_CHARS = 3_500;
-const MAX_BUNDLE_CHARS = 28_000;
+const MAX_FILES = 16;
+const MAX_FILE_CHARS = 4_500;
+const MAX_BUNDLE_CHARS = 48_000;
 const REQUEST_TIMEOUT_MS = 8_000;
 
 const githubUrlSchema = z
@@ -333,7 +333,7 @@ async function fetchWithTimeout(
 }
 
 /**
- * Fetches metadata, recursive tree, and up to 10 high-signal source files from a public GitHub repo.
+ * Fetches metadata, recursive tree, and up to 16 high-signal source files from a public GitHub repo.
  */
 export async function ingestGitHubRepo(
   rawUrl: string
@@ -374,7 +374,7 @@ export async function ingestGitHubRepo(
   const treeData = (await treeRes.json()) as GitHubTreeResponse;
   const blobs = (treeData.tree ?? []).filter((item) => item.type === "blob");
 
-  // 3. Filter and prioritize high-signal files (capped at top 10)
+  // 3. Filter and prioritize high-signal files (capped at top 16)
   const candidates = blobs
     .filter((item) => !shouldIgnorePath(item.path))
     .map((item) => ({
