@@ -45,6 +45,7 @@ HTTP security headers in `next.config.ts`, `.env` gitignored, server-only API ke
 - [x] Step 7E (branch feat/video-walkthrough): Center play overlay, fast parallel ingestion, and written visual repo guide below player
 - [x] Step 7F (branch feat/video-walkthrough): Universal low-latency Gemini config (thinkingLevel low) & automatic timeout fallback to gemini-3.5-flash-lite
 - [x] Step 7G (branch feat/video-walkthrough): Parallel deep security audit (gemini-3.8-flash medium thinking, 16 files, calibrated score) + parallel storyboard generation
+- [x] Step 7H: Browser History API (pushState/popstate) back-navigation sync and clickable brand home reset
 
 ## Next Step
-Merge feat/video-walkthrough into main & Deploy to Vercel
+Deploy to Vercel

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Navbar } from "@/components/Navbar";
 import { HeroInput } from "@/components/HeroInput";
 import { AuditWorkspaceShell } from "@/components/AuditWorkspaceShell";
@@ -11,17 +11,64 @@ export default function Home() {
   const [activeReport, setActiveReport] = useState<AuditReport | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [scanStage, setScanStage] = useState(0);
+  const lastReportRef = useRef<AuditReport | null>(null);
 
-  const handleReset = () => {
+  const openReport = useCallback((newReport: AuditReport) => {
+    lastReportRef.current = newReport;
+    setIsScanning(false);
+    setScanStage(0);
+    setActiveReport(newReport);
+
+    if (typeof window !== "undefined") {
+      const repoSlug = `${newReport.owner}/${newReport.repoName}`;
+      window.history.pushState(
+        { auditRepo: repoSlug },
+        "",
+        `?repo=${encodeURIComponent(repoSlug)}`
+      );
+    }
+  }, []);
+
+  const handleReset = useCallback(() => {
+    if (typeof window !== "undefined") {
+      window.speechSynthesis?.cancel();
+      if (window.location.search.includes("repo=")) {
+        window.history.pushState(null, "", window.location.pathname);
+      }
+    }
     setIsScanning(false);
     setScanStage(0);
     setActiveReport(null);
-  };
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = (event: PopStateEvent) => {
+      const auditRepo = (event.state as { auditRepo?: string } | null)?.auditRepo;
+      if (!auditRepo) {
+        window.speechSynthesis?.cancel();
+        setIsScanning(false);
+        setScanStage(0);
+        setActiveReport(null);
+        return;
+      }
+
+      const cachedReport = lastReportRef.current;
+      if (
+        cachedReport &&
+        `${cachedReport.owner}/${cachedReport.repoName}` === auditRepo
+      ) {
+        setIsScanning(false);
+        setScanStage(0);
+        setActiveReport(cachedReport);
+      }
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
 
   const handleSelectPreset = (preset: SamplePreset) => {
-    setIsScanning(false);
-    setScanStage(0);
-    setActiveReport(preset.report);
+    openReport(preset.report);
   };
 
   const handleScanStateChange = (scanning: boolean, stage: number) => {
@@ -30,9 +77,7 @@ export default function Home() {
   };
 
   const handleAuditComplete = (report: AuditReport) => {
-    setIsScanning(false);
-    setScanStage(0);
-    setActiveReport(report);
+    openReport(report);
   };
 
   return (

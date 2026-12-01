@@ -35,8 +35,11 @@ export function Navbar({ hasActiveReport, repoLabel, onReset }: NavbarProps) {
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            onClick={onReset}
-            className="group flex items-center gap-2.5 text-left focus:outline-none"
+            onClick={hasActiveReport ? onReset : undefined}
+            aria-label={hasActiveReport ? "Return to AegisLens home" : "AegisLens"}
+            className={`group flex items-center gap-2.5 text-left focus:outline-none ${
+              hasActiveReport ? "cursor-pointer" : "cursor-default"
+            }`}
           >
             <svg
               width="22"
