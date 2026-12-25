@@ -935,6 +935,7 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
   const charOffsetRef = useRef<number>(0);
   const progressRef = useRef<number>(0);
   const boundaryPctRef = useRef<number>(0);
+  const boundaryFiredRef = useRef<boolean>(false);
   const speedAtPauseRef = useRef<PlaybackSpeed | null>(null);
   const intervalRef = useRef<number | null>(null);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
@@ -980,6 +981,7 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
       pausedRef.current = false;
       charOffsetRef.current = 0;
       boundaryPctRef.current = 0;
+      boundaryFiredRef.current = false;
       speedAtPauseRef.current = null;
 
       if (fromIndex < scenesLengthRef.current - 1) {
@@ -1029,17 +1031,39 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
         const deltaPct = (dtSeconds / effectiveDurationSeconds) * 100;
 
         if (speechSynced) {
-          const maxAllowed = Math.min(98, boundaryPctRef.current + 8);
-          const nextPct = Math.min(maxAllowed, progressRef.current + deltaPct);
-          progressRef.current = nextPct;
-          setSceneProgress(nextPct);
-        } else {
-          const nextPct = progressRef.current + deltaPct;
-          if (nextPct >= 100) {
-            advanceToNextScene(sceneIndex);
-          } else {
+          if (boundaryFiredRef.current) {
+            const maxAllowed = Math.min(96, boundaryPctRef.current + 8);
+            const nextPct = Math.min(maxAllowed, progressRef.current + deltaPct);
             progressRef.current = nextPct;
             setSceneProgress(nextPct);
+          } else {
+            const timerProgress = Math.min(96, progressRef.current + deltaPct);
+            progressRef.current = timerProgress;
+            setSceneProgress(timerProgress);
+
+            const nextCharOffset = Math.floor(
+              (timerProgress / 100) * narration.length
+            );
+            if (nextCharOffset !== charOffsetRef.current) {
+              charOffsetRef.current = nextCharOffset;
+              setCharOffset(nextCharOffset);
+            }
+          }
+        } else {
+          const timerProgress = progressRef.current + deltaPct;
+          if (timerProgress >= 100) {
+            advanceToNextScene(sceneIndex);
+          } else {
+            progressRef.current = timerProgress;
+            setSceneProgress(timerProgress);
+
+            const nextCharOffset = Math.floor(
+              (timerProgress / 100) * narration.length
+            );
+            if (nextCharOffset !== charOffsetRef.current) {
+              charOffsetRef.current = nextCharOffset;
+              setCharOffset(nextCharOffset);
+            }
           }
         }
       }, 100);
@@ -1059,9 +1083,19 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
       clearProgressInterval();
       stopSpeech();
 
+      boundaryFiredRef.current = false;
+      boundaryPctRef.current = initialProgress;
       progressRef.current = initialProgress;
       const narration = scene.narration;
-      const safeBaseOffset = Math.max(0, Math.min(narration.length, baseOffset));
+      let safeBaseOffset = Math.max(0, Math.min(narration.length, baseOffset));
+      while (
+        safeBaseOffset > 0 &&
+        safeBaseOffset < narration.length &&
+        /\S/.test(narration[safeBaseOffset]) &&
+        /\S/.test(narration[safeBaseOffset - 1])
+      ) {
+        safeBaseOffset -= 1;
+      }
       const remainingText = narration.slice(safeBaseOffset);
 
       if (
@@ -1076,9 +1110,20 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
         utterance.rate = playbackSpeed;
         utterance.pitch = 1;
         utteranceRef.current = utterance;
+        let lastBoundaryChar = 0;
 
         utterance.onboundary = (event) => {
           if (speechRunIdRef.current !== runId) return;
+          if (
+            typeof event.charIndex !== "number" ||
+            !Number.isFinite(event.charIndex) ||
+            event.charIndex <= lastBoundaryChar
+          ) {
+            return;
+          }
+          lastBoundaryChar = event.charIndex;
+          boundaryFiredRef.current = true;
+
           const absoluteChar = Math.min(
             narration.length,
             safeBaseOffset + event.charIndex
@@ -1088,7 +1133,7 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
 
           const charPct =
             narration.length > 0
-              ? Math.min(98, (absoluteChar / narration.length) * 100)
+              ? Math.min(96, (absoluteChar / narration.length) * 100)
               : 0;
           boundaryPctRef.current = charPct;
 
@@ -1111,6 +1156,7 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
             return;
           }
           utteranceRef.current = null;
+          boundaryFiredRef.current = false;
           if (
             event.error === "not-allowed" ||
             event.error === "synthesis-unavailable"
@@ -1139,6 +1185,7 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
     charOffsetRef.current = 0;
     progressRef.current = 0;
     boundaryPctRef.current = 0;
+    boundaryFiredRef.current = false;
     speedAtPauseRef.current = null;
 
     if (isPlayingRef.current) {
@@ -1174,6 +1221,7 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
       charOffsetRef.current = 0;
       progressRef.current = 0;
       boundaryPctRef.current = 0;
+      boundaryFiredRef.current = false;
       speedAtPauseRef.current = null;
       clearProgressInterval();
       stopSpeech();
@@ -1205,6 +1253,7 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
       charOffsetRef.current = 0;
       progressRef.current = 0;
       boundaryPctRef.current = 0;
+      boundaryFiredRef.current = false;
       speedAtPauseRef.current = null;
       setSpeechUnavailableForRun(false);
       setCharOffset(0);
@@ -1268,6 +1317,7 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
     charOffsetRef.current = 0;
     progressRef.current = 0;
     boundaryPctRef.current = 0;
+    boundaryFiredRef.current = false;
     speedAtPauseRef.current = null;
     setCharOffset(0);
     setSelectedFile(null);
@@ -1283,6 +1333,7 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
   const handleToggleMute = () => {
     if (!isMuted) {
       stopSpeech();
+      boundaryFiredRef.current = false;
       canSpeakRef.current = false;
       setIsMuted(true);
       if (isPlaying && activeScene) {
@@ -1355,15 +1406,7 @@ export function RepoVideoExplainer({ report }: RepoVideoExplainerProps) {
     scenes.length === 5
       ? "~45s • 5 Scenes"
       : `~${totalDurationSeconds}s • ${scenes.length} Scenes`;
-  const estimatedCharFromProgress = Math.floor(
-    (sceneProgress / 100) * activeScene.narration.length
-  );
-  const activeSubtitleChar =
-    charOffset > 0
-      ? charOffset
-      : !canSpeak || sceneProgress > 8
-      ? estimatedCharFromProgress
-      : 0;
+  const activeSubtitleChar = charOffset;
 
   return (
     <div className="w-full">
