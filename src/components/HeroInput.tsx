@@ -43,6 +43,7 @@ const SCAN_STAGES = [
 interface HeroInputProps {
   isScanning: boolean;
   scanStage: number;
+  initialRepoUrl?: string;
   onScanStateChange: (scanning: boolean, stage: number) => void;
   onAuditComplete: (report: AuditReport) => void;
   onSelectPreset: (preset: SamplePreset) => void;
@@ -51,11 +52,12 @@ interface HeroInputProps {
 export function HeroInput({
   isScanning,
   scanStage,
+  initialRepoUrl,
   onScanStateChange,
   onAuditComplete,
   onSelectPreset,
 }: HeroInputProps) {
-  const [repoInput, setRepoInput] = useState("");
+  const [repoInput, setRepoInput] = useState(initialRepoUrl ?? "");
   const [validationError, setValidationError] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
   const stageTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
